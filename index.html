@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pixel Factions</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #111; }
+    canvas#game {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      cursor: crosshair;
+    }
+    #ui-panel {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      background: rgba(0, 0, 0, 0.75);
+      color: #ccc;
+      font-family: 'Courier New', monospace;
+      font-size: 13px;
+      padding: 10px 14px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      pointer-events: auto;
+      z-index: 10;
+      min-width: 180px;
+      user-select: none;
+    }
+    #ui-panel h2 {
+      font-size: 14px;
+      color: #fff;
+      margin-bottom: 6px;
+    }
+    #ui-panel .stat {
+      display: flex;
+      justify-content: space-between;
+      margin: 2px 0;
+    }
+    #ui-panel .stat .label { color: #888; }
+    #ui-panel .stat .value { color: #fff; }
+    #ui-panel .divider {
+      border-top: 1px solid rgba(255, 255, 255, 0.15);
+      margin: 6px 0;
+    }
+    #game-over-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.85);
+      z-index: 100;
+      justify-content: center;
+      align-items: center;
+      font-family: 'Courier New', monospace;
+      color: #fff;
+    }
+    #game-over-overlay.visible { display: flex; }
+    #game-over-content {
+      text-align: center;
+      padding: 40px;
+    }
+    #game-over-content h1 { font-size: 32px; margin-bottom: 20px; color: #bb44ff; }
+    #game-over-content .final-score { font-size: 24px; margin-bottom: 10px; }
+    #game-over-content button {
+      background: #333; color: #fff; border: 1px solid #555;
+      padding: 10px 24px; cursor: pointer; font-family: inherit;
+      font-size: 16px; border-radius: 4px; margin-top: 16px;
+    }
+    #game-over-content button:hover { background: #555; }
+    #game-over-content ol { text-align: left; display: inline-block; margin-top: 8px; }
+    #game-over-content h3 { color: #aaa; }
+    #pause-indicator {
+      display: none; position: fixed; top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      font-family: 'Courier New', monospace; font-size: 48px;
+      color: rgba(255,255,255,0.6); z-index: 50; pointer-events: none;
+      text-shadow: 0 0 20px rgba(0,0,0,0.8);
+    }
+    #pause-indicator.visible { display: block; }
+    #selection-tooltip {
+      display: none;
+      position: fixed;
+      background: rgba(0, 0, 0, 0.85);
+      color: #ccc;
+      font-family: 'Courier New', monospace;
+      font-size: 12px;
+      padding: 8px 12px;
+      border-radius: 4px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      pointer-events: none;
+      z-index: 20;
+      white-space: nowrap;
+    }
+    #selection-tooltip.visible { display: block; }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="ui-panel">
+    <h2>PIXEL FACTIONS</h2>
+    <div class="stat">
+      <span class="label">Score</span>
+      <span class="value" id="ui-score">0</span>
+    </div>
+    <div class="stat">
+      <span class="label">Time</span>
+      <span class="value" id="ui-time">0:00</span>
+    </div>
+    <div class="divider"></div>
+    <div class="stat">
+      <span class="label">Resources</span>
+      <span class="value" id="ui-resources">0</span>
+    </div>
+    <div class="stat">
+      <span class="label">Workers</span>
+      <span class="value" id="ui-workers">0</span>
+    </div>
+    <div class="stat">
+      <span class="label">Miners</span>
+      <span class="value" id="ui-miners">0</span>
+    </div>
+    <div class="stat">
+      <span class="label">Soldiers</span>
+      <span class="value" id="ui-soldiers">0</span>
+    </div>
+    <div class="stat">
+      <span class="label">Medics</span>
+      <span class="value" id="ui-medics">0</span>
+    </div>
+    <div class="divider"></div>
+    <div class="stat">
+      <span class="label">Mode</span>
+      <span class="value" id="ui-mode">AUTO</span>
+    </div>
+    <div class="stat">
+      <span class="label">Tier</span>
+      <span class="value" id="ui-tier">0</span>
+    </div>
+    <div class="stat">
+      <span class="label">Enemy</span>
+      <span class="value" id="ui-enemy-strat">AGG</span>
+    </div>
+  </div>
+
+  <div id="selection-tooltip"></div>
+  <div id="pause-indicator">PAUSED</div>
+
+  <div id="game-over-overlay">
+    <div id="game-over-content">
+      <h1>GAME OVER</h1>
+      <div class="final-score" id="go-score"></div>
+      <div id="go-time"></div>
+      <div id="go-highscores"></div>
+      <button id="restart-btn">RESTART</button>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
