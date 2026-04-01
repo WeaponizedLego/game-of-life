@@ -1,6 +1,6 @@
-import { Selector, Sequence } from '../behavior-tree.js';
+import { Selector, Sequence, Timeout, StuckDetector } from '../behavior-tree.js';
 import {
-  FindNearest, MoveToEntity, Wander, IsCarrying,
+  FindNearest, MoveToEntity, Wander, IsCarrying, IsCarryingEntity,
   isOwnFactionHub, isLooseResource, isConstructionSite,
   isDownedFriendlyOutsideTerritory,
 } from '../leaves.js';
@@ -11,35 +11,42 @@ import { buildAction } from './actions/build-actions.js';
 
 export function createWorkerTree() {
   return Selector(
-    // Priority 1: if carrying resource, deliver to hub
+    // Priority 1: if carrying ore, deliver to hub
     Sequence(
       IsCarrying('ore'),
       FindNearest(isOwnFactionHub, 'depositTarget'),
-      MoveToEntity('depositTarget', 3),
+      StuckDetector(12, 0.5, MoveToEntity('depositTarget', 3)),
       depositResource(),
     ),
-    // Priority 2: rescue downed friendlies outside territory
+    // Priority 1.5: if carrying a downed unit, deliver near hub
     Sequence(
-      FindNearest(isDownedFriendlyOutsideTerritory, 'rescueTarget'),
-      MoveToEntity('rescueTarget', 1.5),
-      pickUpDowned(),
+      IsCarryingEntity(),
       FindNearest(isOwnFactionHub, 'dropTarget'),
-      MoveToEntity('dropTarget', 5),
+      Timeout(120, StuckDetector(12, 0.5, MoveToEntity('dropTarget', 5))),
       dropDowned(),
     ),
+    // Priority 2: rescue downed friendlies outside territory
+    Timeout(120, Sequence(
+      FindNearest(isDownedFriendlyOutsideTerritory, 'rescueTarget'),
+      StuckDetector(12, 0.5, MoveToEntity('rescueTarget', 1.5)),
+      pickUpDowned(),
+      FindNearest(isOwnFactionHub, 'dropTarget'),
+      StuckDetector(12, 0.5, MoveToEntity('dropTarget', 5)),
+      dropDowned(),
+    )),
     // Priority 3: pick up loose resources
     Sequence(
       FindNearest(isLooseResource, 'pickupTarget'),
-      MoveToEntity('pickupTarget', 1.5),
+      StuckDetector(12, 0.5, MoveToEntity('pickupTarget', 1.5)),
       pickUpResource(),
     ),
     // Priority 4: build construction sites
     Sequence(
       FindNearest(isConstructionSite, 'buildTarget'),
-      MoveToEntity('buildTarget', 2),
+      StuckDetector(12, 0.5, MoveToEntity('buildTarget', 2)),
       buildAction(),
     ),
-    // Priority 5: wander
+    // Priority 5: wander (has inline stuck reset)
     Wander(15),
   );
 }

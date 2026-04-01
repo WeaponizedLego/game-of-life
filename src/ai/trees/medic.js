@@ -1,4 +1,4 @@
-import { Selector, Sequence } from '../behavior-tree.js';
+import { Selector, Sequence, Timeout, StuckDetector } from '../behavior-tree.js';
 import {
   FindNearest, MoveToEntity, Wander,
   isDownedFriendlyInTerritory,
@@ -8,12 +8,13 @@ import { healAction } from './actions/medical-actions.js';
 export function createMedicTree() {
   return Selector(
     // Priority 1: find and revive downed friendlies within territory
-    Sequence(
+    // Timeout at 15s catches medics stuck at territory edge
+    Timeout(60, Sequence(
       FindNearest(isDownedFriendlyInTerritory, 'healTarget'),
-      MoveToEntity('healTarget', 1.5),
+      StuckDetector(8, 0.3, MoveToEntity('healTarget', 1.5)),
       healAction(),
-    ),
-    // Priority 2: wander within territory (movement system clamps to territory)
+    )),
+    // Priority 2: wander within territory (movement system clamps to territory, has inline stuck reset)
     Wander(8),
   );
 }

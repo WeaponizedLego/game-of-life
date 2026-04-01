@@ -103,12 +103,15 @@ export function fleeAction() {
       }
     }
 
-    if (!nearestPos) return FAILURE;
+    if (!nearestPos) return SUCCESS; // no enemies nearby, safe
 
     // Run away from the nearest enemy
     const dx = pos.x - nearestPos.x;
     const dy = pos.y - nearestPos.y;
     const dist = Math.sqrt(dx * dx + dy * dy);
+
+    // Safe distance reached — stop fleeing
+    if (dist > 20) return SUCCESS;
 
     if (dist < 0.01) return RUNNING;
 

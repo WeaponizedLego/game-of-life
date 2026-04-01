@@ -29,10 +29,11 @@ export function updateAI(world) {
     }
 
     // Clear stale blackboard references to destroyed entities
+    // Skip keys starting with _ (internal BT decorator state)
     const bb = getComponent(world, id, 'aiState').blackboard;
     for (const key of Object.keys(bb)) {
+      if (key.startsWith('_')) continue; // decorator state — don't touch
       const val = bb[key];
-      // If value is an entity ID (number) that no longer exists, clear it
       if (typeof val === 'number' && !world.entities.has(val)) {
         bb[key] = null;
       }

@@ -1,11 +1,42 @@
 import { SUCCESS, FAILURE, RUNNING } from './behavior-tree.js';
 import { getComponent, hasComponent, addComponent, query } from '../core/entity.js';
 
-// Find nearest entity matching a filter, store in blackboard
+// --- Stuck detection helper used by Wander/PatrolBase/PatrolDeposits ---
+function checkStuck(bb, pos, stuckKey, targetKey, tickThreshold = 8, distThreshold = 0.5) {
+  if (!bb[stuckKey]) {
+    bb[stuckKey] = { sx: pos.x, sy: pos.y, t: 0 };
+  }
+  bb[stuckKey].t++;
+  if (bb[stuckKey].t >= tickThreshold) {
+    const dx = pos.x - bb[stuckKey].sx;
+    const dy = pos.y - bb[stuckKey].sy;
+    if (Math.sqrt(dx * dx + dy * dy) < distThreshold) {
+      // Stuck — clear the target so a new one is picked
+      bb[targetKey] = null;
+      bb[stuckKey] = null;
+      return true;
+    }
+    // Moved — reset window
+    bb[stuckKey] = { sx: pos.x, sy: pos.y, t: 0 };
+  }
+  return false;
+}
+
+// Find nearest entity matching a filter, store in blackboard.
+// TARGET LOCKING: if the blackboard already has a valid target that passes
+// the filter, keep it instead of searching. Prevents oscillation.
 export function FindNearest(filterFn, bbKey = 'target') {
   return (entityId, world) => {
     const pos = getComponent(world, entityId, 'position');
     if (!pos) return FAILURE;
+
+    const bb = getComponent(world, entityId, 'aiState').blackboard;
+
+    // Target locking: keep existing valid target
+    const existing = bb[bbKey];
+    if (existing != null && world.entities.has(existing) && filterFn(existing, world, entityId)) {
+      return SUCCESS;
+    }
 
     let best = null;
     let bestDist = Infinity;
@@ -29,7 +60,6 @@ export function FindNearest(filterFn, bbKey = 'target') {
 
     if (best === null) return FAILURE;
 
-    const bb = getComponent(world, entityId, 'aiState').blackboard;
     bb[bbKey] = best;
     return SUCCESS;
   };
@@ -55,7 +85,6 @@ export function MoveToEntity(bbKey = 'target', arrivalDist = 1.5) {
     const dist = Math.sqrt(dx * dx + dy * dy);
 
     if (dist <= arrivalDist) {
-      // Clear movement target
       const target = getComponent(world, entityId, 'target');
       if (target) { target.point = null; target.entityId = null; }
       return SUCCESS;
@@ -93,7 +122,6 @@ export function MoveToPoint(bbKey = 'targetPoint', arrivalDist = 1.0) {
     }
 
     if (!hasComponent(world, entityId, 'target')) {
-      // shouldn't happen, but handle gracefully
       return FAILURE;
     }
     const target = getComponent(world, entityId, 'target');
@@ -103,15 +131,22 @@ export function MoveToPoint(bbKey = 'targetPoint', arrivalDist = 1.0) {
   };
 }
 
-// Wander randomly near current position
+// Wander randomly near current position (with inline stuck reset)
 export function Wander(radius = 10) {
   return (entityId, world) => {
     const bb = getComponent(world, entityId, 'aiState').blackboard;
     const pos = getComponent(world, entityId, 'position');
 
-    // Pick a new wander target if we don't have one or reached it
+    // Stuck detection: if not moving for 8 ticks, pick new target
+    if (bb.wanderTarget) {
+      if (checkStuck(bb, pos, '_bt_wanderStuck', 'wanderTarget')) {
+        return RUNNING; // cleared target, will pick new one next tick
+      }
+    }
+
     if (!bb.wanderTarget) {
       bb.wanderTarget = randomPointNear(pos.x, pos.y, radius, world);
+      bb._bt_wanderStuck = null;
     }
 
     const dx = bb.wanderTarget.x - pos.x;
@@ -120,6 +155,7 @@ export function Wander(radius = 10) {
 
     if (dist < 1.5) {
       bb.wanderTarget = null;
+      bb._bt_wanderStuck = null;
       return SUCCESS;
     }
 
@@ -141,13 +177,23 @@ function randomPointNear(x, y, radius, world) {
   };
 }
 
-// Check if entity is carrying something
+// Check if entity is carrying a resource (NOT a downed unit)
 export function IsCarrying(resourceType = 'ore') {
   return (entityId, world) => {
     const carrying = getComponent(world, entityId, 'carrying');
     if (!carrying) return FAILURE;
-    if (carrying.carriedEntity) return SUCCESS; // carrying a downed unit
+    // Carrying a downed entity is NOT carrying a resource
+    if (carrying.carriedEntity) return FAILURE;
     return carrying.resource === resourceType && carrying.amount > 0 ? SUCCESS : FAILURE;
+  };
+}
+
+// Check if entity is carrying a downed unit
+export function IsCarryingEntity() {
+  return (entityId, world) => {
+    const carrying = getComponent(world, entityId, 'carrying');
+    if (!carrying) return FAILURE;
+    return carrying.carriedEntity ? SUCCESS : FAILURE;
   };
 }
 
@@ -191,7 +237,6 @@ export function isEnemy(otherId, world, selfId) {
   const otherFaction = getComponent(world, otherId, 'faction');
   if (!selfFaction || !otherFaction) return false;
   if (selfFaction.id === otherFaction.id) return false;
-  // Must be a unit or building, not downed
   return (hasComponent(world, otherId, 'unitType') || hasComponent(world, otherId, 'buildingType')) &&
          !hasComponent(world, otherId, 'downed');
 }
@@ -260,7 +305,6 @@ export function isEnemyNearDeposit(otherId, world, selfId) {
   if (!isEnemy(otherId, world, selfId)) return false;
   const otherPos = getComponent(world, otherId, 'position');
   if (!otherPos) return false;
-  // Check proximity to any resource deposit
   const deposits = world.components.get('resourceDeposit');
   if (!deposits) return false;
   for (const [depId] of deposits) {
@@ -268,7 +312,7 @@ export function isEnemyNearDeposit(otherId, world, selfId) {
     if (!depPos) continue;
     const dx = depPos.x - otherPos.x;
     const dy = depPos.y - otherPos.y;
-    if (dx * dx + dy * dy < 225) return true; // within 15 tiles
+    if (dx * dx + dy * dy < 225) return true;
   }
   return false;
 }
@@ -288,7 +332,7 @@ export function IsStrategy(strategyName) {
   };
 }
 
-// Patrol near resource deposits (wander toward nearest deposit)
+// Patrol near resource deposits (with inline stuck reset)
 export function PatrolDeposits(radius = 12) {
   return (entityId, world) => {
     const bb = getComponent(world, entityId, 'aiState').blackboard;
@@ -315,7 +359,13 @@ export function PatrolDeposits(radius = 12) {
       bb.patrolCenter = bestPos || { x: pos.x, y: pos.y };
     }
 
-    // Wander near the deposit
+    // Stuck detection
+    if (bb.patrolTarget) {
+      if (checkStuck(bb, pos, '_bt_patrolStuck', 'patrolTarget')) {
+        return RUNNING;
+      }
+    }
+
     if (!bb.patrolTarget) {
       const angle = Math.random() * Math.PI * 2;
       const dist = Math.random() * radius;
@@ -323,12 +373,14 @@ export function PatrolDeposits(radius = 12) {
         x: Math.max(1, Math.min(world.mapWidth - 2, bb.patrolCenter.x + Math.cos(angle) * dist)),
         y: Math.max(1, Math.min(world.mapHeight - 2, bb.patrolCenter.y + Math.sin(angle) * dist)),
       };
+      bb._bt_patrolStuck = null;
     }
 
     const dx = bb.patrolTarget.x - pos.x;
     const dy = bb.patrolTarget.y - pos.y;
     if (Math.sqrt(dx * dx + dy * dy) < 1.5) {
       bb.patrolTarget = null;
+      bb._bt_patrolStuck = null;
       return SUCCESS;
     }
 
@@ -338,7 +390,7 @@ export function PatrolDeposits(radius = 12) {
   };
 }
 
-// Patrol near own hub (for defensive soldiers)
+// Patrol near own hub (with inline stuck reset)
 export function PatrolBase(radius = 15) {
   return (entityId, world) => {
     const bb = getComponent(world, entityId, 'aiState').blackboard;
@@ -357,6 +409,13 @@ export function PatrolBase(radius = 15) {
       if (!bb.baseCenter) bb.baseCenter = { x: pos.x, y: pos.y };
     }
 
+    // Stuck detection
+    if (bb.basePatrolTarget) {
+      if (checkStuck(bb, pos, '_bt_basePatrolStuck', 'basePatrolTarget')) {
+        return RUNNING;
+      }
+    }
+
     if (!bb.basePatrolTarget) {
       const angle = Math.random() * Math.PI * 2;
       const dist = Math.random() * radius;
@@ -364,12 +423,14 @@ export function PatrolBase(radius = 15) {
         x: Math.max(1, Math.min(world.mapWidth - 2, bb.baseCenter.x + Math.cos(angle) * dist)),
         y: Math.max(1, Math.min(world.mapHeight - 2, bb.baseCenter.y + Math.sin(angle) * dist)),
       };
+      bb._bt_basePatrolStuck = null;
     }
 
     const dx = bb.basePatrolTarget.x - pos.x;
     const dy = bb.basePatrolTarget.y - pos.y;
     if (Math.sqrt(dx * dx + dy * dy) < 1.5) {
       bb.basePatrolTarget = null;
+      bb._bt_basePatrolStuck = null;
       return SUCCESS;
     }
 

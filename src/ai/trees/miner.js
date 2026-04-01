@@ -1,4 +1,4 @@
-import { Selector, Sequence } from '../behavior-tree.js';
+import { Selector, Sequence, Timeout, StuckDetector } from '../behavior-tree.js';
 import {
   FindNearest, MoveToEntity, Wander, IsHealthBelow,
   isResourceDeposit,
@@ -8,18 +8,18 @@ import { fleeAction } from './actions/combat-actions.js';
 
 export function createMinerTree() {
   return Selector(
-    // Priority 1: flee if low health
+    // Priority 1: flee if low health (capped at 10s)
     Sequence(
       IsHealthBelow(0.3),
-      fleeAction(),
+      Timeout(40, fleeAction()),
     ),
     // Priority 2: mine nearest deposit
     Sequence(
       FindNearest(isResourceDeposit, 'mineTarget'),
-      MoveToEntity('mineTarget', 2),
+      StuckDetector(12, 0.5, MoveToEntity('mineTarget', 2)),
       mineAction(),
     ),
-    // Priority 3: wander
+    // Priority 3: wander (has inline stuck reset)
     Wander(12),
   );
 }
